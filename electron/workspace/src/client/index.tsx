@@ -76,6 +76,45 @@ function install(ctx: Context): void {
     return copy
   }
   const scheduleCall = async (operation:string,args:Record<string,unknown>) => JSON.parse(unwrap(await wire.schedules(operation,JSON.stringify(args))))
+  type MemoryComparison = { content: string; changes: { kind: 'added' | 'removed'; text: string }[] }
+  type MemoryReview = { title: string } & ({ mode: 'view' | 'export'; content: string } | ({ mode: 'save' } & MemoryComparison))
+  function useMemoryReview() {
+    const t = useCopy()
+    const [review, setReview] = useState<(MemoryReview & { resolve: (value: boolean | null) => void }) | null>(null)
+    const dialog = useRef<HTMLDialogElement>(null)
+    const include = useRef<HTMLInputElement>(null)
+    useEffect(() => {
+      if (!review) return
+      dialog.current?.showModal()
+      return () => review.resolve(null)
+    }, [review])
+    const show = (data: MemoryReview) => new Promise<boolean | null>(resolve => setReview({ ...data, resolve }))
+    const finish = (value: boolean | null) => { review?.resolve(value); setReview(null) }
+    const panel = review && <dialog ref={dialog} aria-label={review.title} className={css.memoryDialog} onCancel={() => finish(null)}>
+      <h3>{review.title}</h3>
+      {review.mode === 'save' ? <>
+        <strong>{review.content ? t('应用记忆变更', 'Application memory changes') : t('将清空应用记忆', 'Application memory will be cleared')}</strong>
+        <div className={css.memoryChanges}>
+          {review.changes.map(({ kind, text }, index) => <div key={index} data-kind={kind}>
+            <b>{kind === 'added' ? t('＋ 新增', '+ Added') : t('− 移除', '− Removed')}</b>
+            <span>{text || t('（空行）', '(blank line)')}</span>
+          </div>)}
+        </div>
+        {review.content && review.changes.some(change => change.kind === 'removed') &&
+          <details><summary>{t('查看保存后的完整记忆', 'View full memory after saving')}</summary><pre>{review.content}</pre></details>}
+      </> : <pre>{review.content || t('暂无应用记忆', 'No application memory')}</pre>}
+      {review.mode === 'export'
+        ? <label><input type="checkbox" ref={include} /> {t('将以上记忆包含在 ZIP 中，接收者也能看到这些内容。', 'Include this memory in the ZIP. Recipients will see it.')}</label>
+        : <p>{t('AI 修改工具时可参考这些内容。你可以在工具对话中要求修改或忘记某条规则。', 'AI can refer to this when editing. Ask in the tool conversation to change or forget a rule.')}</p>}
+      <footer>
+        {review.mode !== 'view' && <button style={button} onClick={() => finish(null)}>{t('取消', 'Cancel')}</button>}
+        <button style={button} onClick={() => finish(review.mode !== 'export' || !!include.current?.checked)}>
+          {review.mode === 'export' ? t('导出 ZIP', 'Export ZIP') : review.mode === 'save' ? t('确认保存', 'Confirm save') : t('关闭', 'Close')}
+        </button>
+      </footer>
+    </dialog>
+    return { show, panel }
+  }
   function Tools({ useContextMenu, showSchedules }: { useContextMenu: UseContextMenu; showSchedules:boolean }) {
     const selectedPanel = useSyncExternalStore(listener=>ctx.layout.panelInfo.subscribe(listener),()=>ctx.layout.panelInfo.getSnapshot().activePanelId)
     const menus = useContextMenu()
@@ -180,8 +219,17 @@ function install(ctx: Context): void {
       if (!await ask(t(`删除“${tool.title || tool.name}”？工具将从列表移除，对话和交付文件会保留。`, `Delete “${tool.title || tool.name}”? Conversations and result files will be kept.`))) return
       await library('delete', { project: tool.project, name: tool.name, revision: tool.revision, confirmed: true }); await load()
     }, t('无法删除，请先关闭工具，再刷新列表重试。', 'Unable to delete. Close the tool, refresh the list and retry.'))
+    const memory = useMemoryReview()
+    const readMemory = async (tool: ToolEntry) => JSON.parse(await library('memory', { project: tool.project, name: tool.name })) as { content: string; revision: string }
+    const viewMemory = (tool: ToolEntry) => act(async () => {
+      const { content } = await readMemory(tool)
+      await memory.show({ mode: 'view', title: t('应用记忆', 'Application memory') + ' · ' + (tool.title || tool.name), content })
+    }, t('无法读取记忆，请刷新后重试。', 'Unable to read memory. Refresh and retry.'))
     const download = (tool: ToolEntry) => act(async () => {
-      const result = await exportArchive(library, tool.project, tool.name)
+      const { content, revision } = await readMemory(tool)
+      const include = content ? await memory.show({ mode: 'export', title: t('检查应用记忆', 'Review application memory'), content }) : false
+      if (include === null) return
+      const result = await exportArchive(library, tool.project, tool.name, include ? revision : undefined)
       const url = URL.createObjectURL(result.blob)
       const link = document.createElement('a'); link.href = url; link.download = result.name
       document.body.appendChild(link); link.click(); link.remove()
@@ -194,7 +242,8 @@ function install(ctx: Context): void {
         const message = archive.revision
           ? t(`已有同名工具“${title}”，确认覆盖？请先关闭该工具。`, `Replace the existing tool “${title}”? Close it first.`)
           : t(`导入工具“${title}”？导入不会运行工具或安装依赖。`, `Import “${title}”? Importing will not run it or install dependencies.`)
-        if (!await ask(message)) return
+        const warning = archive.hasMemory ? t(' 此工具包含应用记忆，AI 编辑时可读取。', ' Includes memory that AI can read when editing.') : ''
+        if (!await ask(message + warning)) return
         await library('import', { ticket: archive.ticket, revision: archive.revision, confirmed: true }); await load()
       } finally { await library('discard', { ticket: archive.ticket }).catch(() => undefined) }
     }, t('无法导入。请检查 ZIP 是否为工具包；覆盖前请先关闭同名工具。', 'Unable to import. Check that this ZIP is a tool bundle and close any existing tool before replacing it.'))
@@ -203,6 +252,7 @@ function install(ctx: Context): void {
       id: 'calabash.tool-actions', target: 'calabashTool', order: 0,
       resolve: tool => [
         { id: 'conversation', label: t('工具对话', 'Tool conversation'), disabled: busy, run: () => chat(tool) },
+        { id: 'memory', label: t('应用记忆', 'Application memory'), disabled: busy, run: () => viewMemory(tool) },
         { id: 'export', label: t('导出 ZIP', 'Export ZIP'), disabled: busy, run: () => download(tool) },
         { id: 'delete', label: t('删除工具', 'Delete tool'), disabled: busy, danger: true, separatorBefore: true, run: () => remove(tool) },
       ],
@@ -211,6 +261,7 @@ function install(ctx: Context): void {
       {!showSchedules && <header style={{ ...row, padding: '16px 24px', borderBottom: '1px solid #edf0f4' }}><strong style={{ flex: 1 }}>{t('我的工具', 'My tools')}</strong>{hostPending > 0 && <span role="status" style={{fontSize:12,color:'#738291'}}>{t('正在处理任务…', 'Processing tasks…')}</span>}<input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file) }} /><button style={button} disabled={busy} onClick={() => input.current?.click()}>{t('导入工具', 'Import tool')}</button><button style={button} onClick={() => { void load() }}>{t('刷新列表', 'Refresh')}</button></header>}
       {showSchedules && <Schedules tools={tools} call={scheduleCall} t={t} rows={plans.rows} failed={plans.failed} refresh={plans.refresh} focus={scheduleFocus}/>}
       {error && <p role="alert" style={{ margin: 12, color: '#a34635' }}>{error}</p>}
+      {memory.panel}
       {confirmation && <div style={{ position: 'fixed', inset: 0, background: '#16243540', zIndex: 1000, display: 'grid', placeItems: 'center', padding: 24 }}><div role="alertdialog" aria-modal="true" aria-label={t('确认操作', 'Confirm action')} style={{ background: '#fff', borderRadius: 12, padding: 24, maxWidth: 420, boxShadow: '0 12px 48px #16243526' }}><p style={{ margin: '0 0 20px', lineHeight: 1.6 }}>{confirmation.message}</p><div style={{ ...row, justifyContent: 'flex-end' }}><button autoFocus style={button} onClick={() => answer(false)}>{t('取消', 'Cancel')}</button><button style={button} onClick={() => answer(true)}>{t('确认', 'Confirm')}</button></div></div></div>}
 
       <div style={{ display: showSchedules ? 'none' : 'flex', flex: 1, minHeight: 0, minWidth: 0 }}>
@@ -229,6 +280,7 @@ function install(ctx: Context): void {
             </button>
             {!tabs.length && <div className={css.actions}>
               {iconButton(t('工具对话', 'Tool conversation'), 'M21 15a3 3 0 0 1-3 3H7l-4 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3Z', () => { void chat(tool) })}
+              {iconButton(t('应用记忆', 'Application memory'), 'M5 3h14v18H5zM9 3v18m3-13h4m-4 4h4', () => { void viewMemory(tool) })}
               {iconButton(t('导出工具', 'Export tool'), 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5', () => { void download(tool) })}
               {iconButton(t('删除工具', 'Delete tool'), 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7', () => { void remove(tool) })}
             </div>}
@@ -349,6 +401,7 @@ function install(ctx: Context): void {
       } catch { setNotice(t('修复请求暂时未能发送，请在当前对话中重试。', 'Unable to send the repair request. Please retry in this conversation.')) }
       finally { setRepairing(false) }
     }
+    const memory = useMemoryReview()
     const save = async () => {
       if (!preview || busy) return
       setOperation('saving'); setNotice('')
@@ -357,7 +410,10 @@ function install(ctx: Context): void {
         if (currentSession.current !== sessionId) return
         const existing = all.find(value => value.project === preview.project && value.name === preview.name)
         const message = existing ? t('已有同名工具，确认用当前预览版本覆盖吗？', 'Replace the existing tool with this preview version?') : t('将当前预览保存到工具列表？', 'Save this preview to your tool list?')
-        if (!window.confirm(message)) return
+        const comparison: MemoryComparison = JSON.parse(await library('memory_review', { session: sessionId, revision: preview.revision, published: existing?.revision ?? '' }))
+        if (currentSession.current !== sessionId) return
+        const accepted = comparison.changes.length ? await memory.show({ mode: 'save', title: message, ...comparison }) : window.confirm(message)
+        if (!accepted || currentSession.current !== sessionId) return
         await api.publish(sessionId, preview.revision, existing?.revision ?? '', true)
         setNotice(t('已保存到工具列表。保存不代表业务验证通过，请手动试用。', 'Saved to your tool list. Please test the tool manually.'))
       } catch { setNotice(t('暂时无法保存，请刷新预览，并确认同名工具没有正在运行。', 'Unable to save. Refresh the preview and make sure the existing tool is closed.')) }
@@ -377,6 +433,7 @@ function install(ctx: Context): void {
     const newLabel = t('新建工具对话', 'New tool conversation')
     const newHint = t('保留当前工具，新建空白对话', 'Keep this tool and start a blank conversation')
     return <section ref={container} className={css.previewPane} style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
+      {memory.panel}
       <header className={css.previewHeader}>
         <div className={css.previewIdentity}><strong className={css.previewTitle} title={target?.name || t('工具预览', 'Tool preview')}>{target?.name || t('工具预览', 'Tool preview')}</strong>
         </div>

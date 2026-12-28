@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory(prefix="calabash-installed-smoke-") as temporar
             assert call("tools.list", {}) == []
             from scripts.office_library_smoke import BACKEND
             files = base_template("demo", "installed_smoke")
+            files["MEMORY.md"] = "Keep the saved message across refreshes."
             files["backend/main.py"] += "\n    install_office_smoke(app, sdk)\n    @app.get('/api/runtime-pid')\n    async def runtime_pid():\n        import os\n        return {'pid': os.getpid()}\n" + BACKEND
             for path, content in files.items():
                 call(
@@ -142,6 +143,9 @@ with tempfile.TemporaryDirectory(prefix="calabash-installed-smoke-") as temporar
             database = pathlib.Path(temporary) / ".calabash/tools/demo/installed_smoke/data.sqlite"
             assert database.is_file(), "Tool database must be directly under the tool directory"
             assert call("workspace.publish", {"session": "smoke", "expected": value["revision"], "replace_revision": "", "confirmed": True})["saved"]
+            memory = call("library.action", {"operation": "memory", "arguments": {"project": "demo", "name": "installed_smoke"}})
+            assert memory["content"] == files["MEMORY.md"]
+            assert memory["revision"] == value["revision"]
             official = call("tools.open", {"project": "demo", "name": "installed_smoke"})
             parsed = urllib.parse.urlsplit(official["url"])
             token = urllib.parse.parse_qs(parsed.query)["session"][0]

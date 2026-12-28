@@ -63,9 +63,10 @@ try {
   const { default: Loop } = await load('packages/core/agent-loop/lib/index.js');
   await ctx.plugin(LlmRuntime); await ctx.plugin(Sessions);
   await ctx.plugin(Native); await ctx.plugin(Agents); await ctx.plugin(Loop, { agents: [] });
-  const loopFiles = { ...files, 'tool.json': JSON.stringify({ ...JSON.parse(files['tool.json']), name: 'loop_counter' }) };
+  const loopFiles = { ...files, 'MEMORY.md': 'Keep amounts to two decimals.', 'tool.json': JSON.stringify({ ...JSON.parse(files['tool.json']), name: 'loop_counter' }) };
   const script = [{ operation: 'instructions' }, { operation: 'read_action_api', action_id: 'ai.text' }, { operation: 'read_tool_template', project: 'demo', name: 'loop_counter' },
     ...Object.entries(loopFiles).map(([path, content]) => ({ operation: 'write_tool_file', project: 'demo', name: 'loop_counter', path, content })),
+    { operation: 'read_tool', project: 'demo', name: 'loop_counter' },
     { operation: 'check_tool_build', project: 'demo', name: 'loop_counter' }];
   const scriptedCalls = script.length;
   class Model extends LlmAdapter {
@@ -108,6 +109,9 @@ try {
   assert.equal(model.requests.length, scriptedCalls + 1, 'The real loop must execute every scripted model tool call');
   assert.equal(JSON.parse(await ctx.calabashWorkspace.state('loop-session')).name, 'loop_counter');
   assert.deepEqual(JSON.parse(await ctx.calabashWorkspace.list()), []);
+  const reference = JSON.parse(await ctx.calabashWorkspace.agent('read_tool', { project: 'demo', name: 'loop_counter' }, 'memory-reader', 'inspect-memory', null));
+  assert.deepEqual(reference.memory, { trusted: false, content: loopFiles['MEMORY.md'] });
+  assert.equal(JSON.parse(await ctx.calabashWorkspace.state('memory-reader')), null);
   const style = JSON.parse(await ctx.calabashWorkspace.agent('read_ui_preset', {}, 'loop-session', 'read-style', await ctx.calabashWorkspace.styleFor(agent.session)));
   assert.equal(style.id, 'soft');
   assert.equal(style.selected_by, 'mention');

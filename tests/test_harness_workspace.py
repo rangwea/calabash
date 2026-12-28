@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from service.tools import harness_library, work_drafts
 from service.tools import harness_workspace as workspace
 from service.tools import tool_bundles as bundles
-from service.tools import work_drafts
 from tests.test_tool_bundles import fixture
 
 
@@ -30,6 +30,55 @@ class HarnessWorkspaceTests(unittest.IsolatedAsyncioTestCase):
     async def create(self):
         for path, content in fixture().items():
             await self.call('write_tool_file', path=path, content=content)
+
+    async def test_memory_follows_draft_and_requires_observed_file(self):
+        target = {'project': 'demo', 'name': 'counter'}
+        bundles.write(**target, files={**fixture(), 'MEMORY.md': '两位小数'})
+        published = await harness_library.dispatch('memory', target)
+        self.assertEqual(published['content'], '两位小数')
+        self.assertEqual((await self.call('read_tool'))['memory'], {'trusted': False, 'content': '两位小数'})
+        self.assertIsNone(workspace.state('a'))
+        with self.assertRaisesRegex(ValueError, 'has not been read'):
+            await self.call('write_tool_file', path='MEMORY.md', content='四位小数')
+        await self.call('read_tool_file', path='MEMORY.md')
+        await self.call('patch_tool_file', path='MEMORY.md', old='两位', new='四位')
+        self.assertEqual((await self.call('read_tool', session='b'))['memory']['content'], '四位小数')
+        self.assertIsNone(workspace.state('b'))
+        self.assertEqual(published, await harness_library.dispatch('memory', target))
+        review = {'session': 'a', 'revision': work_drafts.snapshot(**target)['revision'], 'published': published['revision']}
+        self.assertEqual(await harness_library.dispatch('memory_review', review),
+                         {'content': '四位小数', 'changes': [
+                             {'kind': 'removed', 'text': '两位小数'},
+                             {'kind': 'added', 'text': '四位小数'},
+                         ]})
+        await self.call('write_tool_file', path='MEMORY.md', content='')
+        with self.assertRaises(ValueError):
+            await harness_library.dispatch('memory_review', review)
+        self.assertNotIn('memory', await self.call('read_tool'))
+
+    def test_memory_review_only_shows_changed_lines(self):
+        review = harness_library._memory_review
+        before = '# 规则\n- 金额两位\n- 保留折扣'
+        after = '# 规则\n- 金额四位\n- 保留折扣\n- 按月汇总'
+        self.assertEqual(review(before, after), {'content': after, 'changes': [
+            {'kind': 'removed', 'text': '- 金额两位'},
+            {'kind': 'added', 'text': '- 金额四位'},
+            {'kind': 'added', 'text': '- 按月汇总'},
+        ]})
+        self.assertEqual(review('', before)['changes'], [{'kind': 'added', 'text': before}])
+        self.assertEqual(review(before, '')['changes'], [{'kind': 'removed', 'text': before}])
+        self.assertEqual(review(before, before + '\n')['changes'], [])
+        self.assertNotIn('synthetic_secret', str(review('password="synthetic_secret"', 'api_key="synthetic_secret"')))
+
+    async def test_memory_is_bounded_and_redacted(self):
+        await self.create()
+        for path in ['memory.md', 'frontend/MEMORY.md', 'backend/MEMORY.md']:
+            with self.assertRaises(ValueError):
+                bundles.safe_path(path)
+        with self.assertRaisesRegex(ValueError, '16 KiB'):
+            await self.call('write_tool_file', path='MEMORY.md', content='字' * 5500)
+        await self.call('write_tool_file', path='MEMORY.md', content='password="synthetic_password"')
+        self.assertNotIn('synthetic_password', (await self.call('read_tool'))['memory']['content'])
 
     async def test_draft_creation_is_not_publication_or_execution(self):
         await self.create()

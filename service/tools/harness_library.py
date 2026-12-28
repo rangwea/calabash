@@ -2,11 +2,14 @@
 import base64
 import json
 import time
+from difflib import SequenceMatcher
 from uuid import uuid4
 
 from core.local_paths import app_dir
 from service.tools import harness_workspace as workspace
 from service.tools import tool_bundles as bundles
+from service.tools import work_drafts
+from service.tools.source_credentials import strip_credentials
 from service.tools.tool_workers import build_bundle, workers
 
 CHUNK = 192 * 1024
@@ -68,9 +71,37 @@ def conversation(project, name, session=None):
     return session
 
 
+def _memory_review(before, after):
+    # Compare only the text safe to display. Keep adjacent removals and additions together.
+    old = strip_credentials(before).splitlines()
+    content = strip_credentials(after)
+    new = content.splitlines()
+    changes = []
+    for tag, i, j, a, b in SequenceMatcher(None, old, new).get_opcodes():
+        if tag == 'equal':
+            continue
+        if i < j:
+            changes.append({'kind': 'removed', 'text': '\n'.join(old[i:j])})
+        if a < b:
+            changes.append({'kind': 'added', 'text': '\n'.join(new[a:b])})
+    return {'content': content, 'changes': changes}
+
+
 async def dispatch(operation, params):
     if workers.stopping:
         raise ValueError('Calabash is closing')
+    if operation == 'memory' and set(params) == {'project', 'name'}:
+        source = bundles.read(**params)
+        return {'content': strip_credentials(source['files'].get('MEMORY.md', '')), 'revision': source['revision']}
+    if operation == 'memory_review' and set(params) == {'session', 'revision', 'published'}:
+        target = workspace.state(params['session'])
+        if not target:
+            raise ValueError('No bound tool')
+        draft = work_drafts.snapshot(**target)
+        current = bundles.read(**target) if params['published'] else {'files': {}, 'revision': ''}
+        if draft['revision'] != params['revision'] or current['revision'] != params['published']:
+            raise ValueError('Tool changed before review')
+        return _memory_review(current['files'].get('MEMORY.md', ''), draft['files'].get('MEMORY.md', ''))
     if operation == 'conversation' and set(params) == {'project', 'name', 'session'}:
         return conversation(**params)
     if operation == 'delete' and set(params) == {'project', 'name', 'revision', 'confirmed'}:
@@ -98,7 +129,7 @@ async def dispatch(operation, params):
         existing = next((tool for tool in bundles.list_tools() if (tool['project'], tool['name']) == (meta['project'], meta['name'])), None)
         value.update(kind='import', files=files)
         del value['data']
-        return {'manifest': {key: meta.get(key, '') for key in ('project', 'name', 'title', 'description')}, 'revision': existing['revision'] if existing else ''}
+        return {'hasMemory': bool(files.get('MEMORY.md')), 'manifest': {key: meta.get(key, '') for key in ('project', 'name', 'title', 'description')}, 'revision': existing['revision'] if existing else ''}
     if operation == 'import' and set(params) == {'ticket', 'revision', 'confirmed'}:
         if params['confirmed'] is not True:
             raise ValueError('Import confirmation required')
@@ -115,8 +146,8 @@ async def dispatch(operation, params):
             result = bundles.write(project, name, files, params['revision'], built_dist=built / 'dist')
         _tickets.pop(params['ticket'], None)
         return result
-    if operation == 'export' and set(params) == {'project', 'name'}:
-        data = bundles.export_zip(params['project'], params['name'])
+    if operation == 'export' and set(params) in ({'project', 'name'}, {'project', 'name', 'memory_revision'}):
+        data = bundles.export_zip(**params)
         return {'ticket': _ticket('export', data=data), 'size': len(data), 'name': bundles.identity(params['name']) + '.zip'}
     if operation == 'read' and set(params) == {'ticket', 'offset'}:
         value = _get(params['ticket'], 'export')

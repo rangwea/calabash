@@ -99,6 +99,8 @@ def _snapshot(project, name):
             if path.stat().st_size > bundles.MAX_FILE or len(files) >= bundles.MAX_FILES:
                 raise ValueError('Workspace source exceeds limits')
             content = path.read_text(encoding='utf-8')
+            if relative == 'MEMORY.md':
+                validate_source_file(relative, content)
             total += len(content.encode())
             if total > bundles.MAX_TOTAL:
                 raise ValueError('Workspace source exceeds limits')

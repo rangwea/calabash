@@ -138,3 +138,16 @@
 .toolScheduleMenu strong { display:block; overflow-wrap:anywhere; }
 .toolScheduleMenu small { display:block; margin-top:5px; color:var(--dsw-alias-label-secondary,#748191); }
 .toolScheduleMenu p { margin:0 0 12px; color:var(--dsw-alias-label-secondary,#748191); }
+
+.memoryDialog { width: min(480px, 84vw); max-height: 80vh; padding: 22px; border: 0; border-radius: 12px; color: var(--dsw-alias-label-primary,#263848); background: var(--dsw-alias-bg-module-platform,#fff); box-shadow: 0 12px 48px #16243526; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.memoryDialog::backdrop { background: #16243540; }
+.memoryDialog h3 { margin: 0 0 14px; }
+.memoryDialog pre { white-space: pre-wrap; font: inherit; background: #8192a115; padding: 12px; border-radius: 6px; max-height: 32vh; overflow: auto; }
+.memoryDialog summary { cursor: pointer; margin-bottom: 10px; }
+.memoryDialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.memoryChanges { margin: 10px 0; max-height: 38vh; overflow: auto; border-radius: 6px; }
+.memoryChanges > div { display: flex; gap: 12px; padding: 10px 12px; align-items: baseline; }
+.memoryChanges b { flex: none; font-size: 12px; }
+.memoryChanges span { min-width: 0; white-space: pre-wrap; }
+.memoryChanges [data-kind='removed'] { background: #fff0ef; color: #942c27; }
+.memoryChanges [data-kind='added'] { background: #e8f7ef; color: #126440; }

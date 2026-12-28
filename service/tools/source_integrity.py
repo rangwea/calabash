@@ -29,6 +29,8 @@ def reject_placeholders(content):
 
 def validate_source_file(path, content):
     reject_placeholders(content)
+    if path == 'MEMORY.md' and len(content.encode()) > 16 * 1024:
+        raise ValueError('Keep MEMORY.md within 16 KiB. Consolidate current rules before writing.')
     if path == 'frontend/App.tsx':
         visible = re.sub(r'/\*.*?\*/|(?m:^\s*//[^\n]*)', '', content, flags=re.DOTALL)
         if '<!--' in visible or not re.search(r'\bexport\s+(?:default\b|\{[^}]*\bdefault\b)', visible):

@@ -43,7 +43,7 @@ def safe_path(value):
         raise ValueError('Invalid tool path')
     if any(not part or part.rstrip('. ') != part for part in value.split('/')):
         raise ValueError('Invalid tool path')
-    if value != 'tool.json' and not (value.startswith('frontend/') and path.suffix in {'.tsx', '.ts', '.css', '.json'} or value.startswith('backend/') and path.suffix == '.py'):
+    if value not in {'tool.json', 'MEMORY.md'} and not (value.startswith('frontend/') and path.suffix in {'.tsx', '.ts', '.css', '.json'} or value.startswith('backend/') and path.suffix == '.py'):
         raise ValueError('Unsupported tool source')
     return value
 
@@ -64,7 +64,7 @@ def validate(files, project=None, name=None, *, check_source=True):
         names.add(path.casefold())
         if not isinstance(content, str) or len(content.encode()) > MAX_FILE:
             raise ValueError('Tool file too large')
-        if check_source:
+        if check_source or path == 'MEMORY.md':
             validate_source_file(path, content)
         total += len(content.encode())
         if path.endswith('.py'):
@@ -187,7 +187,7 @@ def write(project, name, files, expected='', chat_id=None, built_dist=None):
                 moved, installed = [], []
                 try:
                     for entry in list(path.iterdir()):
-                        if entry.name in {'tool.json', 'frontend', 'backend', 'dist'}:
+                        if entry.name in {'tool.json', 'MEMORY.md', 'frontend', 'backend', 'dist'}:
                             entry.rename(backup / entry.name)
                             moved.append(entry.name)
                     for entry in list(temporary.iterdir()):
@@ -224,15 +224,19 @@ def list_tools():
     return result
 
 
-def export_zip(project, name):
+def export_zip(project, name, *, memory_revision=None):
     data = read(project, name)
+    if memory_revision is not None and memory_revision != data['revision']:
+        raise ValueError('Tool changed since memory review')
     # Published source holds restored credentials: authoring replaces real secrets
     # with placeholders only in memory. A shared ZIP must never carry them.
     from service.tools.source_credentials import strip_credentials
     stream = io.BytesIO()
     with ZipFile(stream, 'w', ZIP_DEFLATED) as archive:
         for path, content in data['files'].items():
-            archive.writestr(path, strip_credentials(content) if path.endswith(('.py', '.tsx', '.ts', '.json', '.css')) else content)
+            if path == 'MEMORY.md' and memory_revision is None:
+                continue
+            archive.writestr(path, strip_credentials(content))
     return stream.getvalue()
 
 

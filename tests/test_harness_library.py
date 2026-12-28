@@ -40,6 +40,24 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
                             data=base64.b64encode(data[offset:offset + library.CHUNK]).decode())
         return ticket, await self.call('inspect', ticket=ticket)
 
+    async def test_memory_export_requires_reviewed_revision(self):
+        target = {'project': 'demo', 'name': 'counter'}
+        files = {**self.files, 'MEMORY.md': 'rule\npassword="synthetic_password"'}
+        bundles.write(**target, files=files, expected=bundles.revision(self.files))
+        memory = await self.call('memory', **target)
+        self.assertNotIn('synthetic_password', memory['content'])
+        self.assertNotIn('MEMORY.md', bundles.inspect_zip(bundles.export_zip(**target)))
+        result = await self.call('export', **target, memory_revision=memory['revision'])
+        chunk = await self.call('read', ticket=result['ticket'], offset=0)
+        archive = base64.b64decode(chunk['data'])
+        self.assertEqual(bundles.inspect_zip(archive)['MEMORY.md'], memory['content'])
+        _, inspection = await self.prepare(archive)
+        self.assertTrue(inspection['hasMemory'])
+        bundles.write(**target, files=self.files, expected=memory['revision'])
+        self.assertNotIn('MEMORY.md', bundles.read(**target)['files'])
+        with self.assertRaises(ValueError):
+            await self.call('export', **target, memory_revision=memory['revision'])
+
     async def test_export_roundtrip_contains_only_source(self):
         archive = await self.call('export', project='demo', name='counter')
         data = bytearray()

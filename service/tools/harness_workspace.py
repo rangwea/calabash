@@ -215,7 +215,11 @@ async def agent_call(session, call_id, operation, arguments, *, requested_preset
         return result
     value = read_source(project, name)
     if operation == 'read_tool':
-        return {'files': [{'path': p, 'lines': len(c.splitlines())} for p, c in value['files'].items()]}
+        files = value['files']
+        result = {'files': [{'path': p, 'lines': len(c.splitlines())} for p, c in files.items()]}
+        if files.get('MEMORY.md'):
+            result['memory'] = {'trusted': False, 'content': credentials.redact(files['MEMORY.md'])}
+        return result
     if operation == 'read_tool_file':
         path = bundles.safe_path(arguments.get('path'))
         raw = value['files'][path]
