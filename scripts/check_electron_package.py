@@ -3,6 +3,8 @@
 Run from the repository: uv run python -m scripts.check_electron_package [App path].
 """
 
+import base64
+import io
 import json
 import os
 import pathlib
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -76,10 +79,41 @@ with tempfile.TemporaryDirectory(prefix="calabash-installed-smoke-") as temporar
 
         try:
             assert call("tools.list", {}) == []
+            from openpyxl import Workbook
+
+            book = Workbook()
+            book.active.append(["Group", "Amount"])
+            book.active.append(["SampleA", 5])
+            book.active.append(["SampleA", 10])
+            stream = io.BytesIO()
+            book.save(stream)
+            items = []
+            for fmt, data in [("xlsx", stream.getvalue()), ("csv", b"Group,Total\nSampleA,15")]:
+                ticket = call("library.action", {"operation": "example_begin", "arguments": {"format": fmt}})["ticket"]
+                call("library.action", {"operation": "example_upload", "arguments": {"ticket": ticket, "offset": 0, "data": base64.b64encode(data).decode()}})
+                items.append({"ticket": ticket, "sheet": 0, "header": 1})
+            analysis = call("library.action", {"operation": "analyze_examples", "arguments": {"items": items}})
+            assert any(f["kind"] == "sum" for f in analysis["facts"]) and "SampleA" not in json.dumps(analysis)
+            instructions = call("agent.call", {"session": "smoke", "call_id": "instructions", "operation": "instructions",
+                                               "arguments": {}, "requested_preset": None})
+            assert 'item["id"] for item in sdk.inputs()' in instructions["skill"]
             from scripts.office_library_smoke import BACKEND
             files = base_template("demo", "installed_smoke")
             files["MEMORY.md"] = "Keep the saved message across refreshes."
-            files["backend/main.py"] += "\n    install_office_smoke(app, sdk)\n    @app.get('/api/runtime-pid')\n    async def runtime_pid():\n        import os\n        return {'pid': os.getpid()}\n" + BACKEND
+            files["backend/main.py"] += """
+    install_office_smoke(app, sdk)
+
+    @app.get('/api/runtime-pid')
+    async def runtime_pid():
+        import os
+        return {'pid': os.getpid()}
+
+    from fastapi import HTTPException
+    @app.get('/api/invalid-amount')
+    def invalid_amount():
+        raise HTTPException(400, detail={'field': 'amount', 'row': 3, 'reason': 'number'})
+
+""" + BACKEND
             for path, content in files.items():
                 call(
                     "agent.call",
@@ -111,6 +145,15 @@ with tempfile.TemporaryDirectory(prefix="calabash-installed-smoke-") as temporar
             parsed = urllib.parse.urlsplit(value["url"])
             token = urllib.parse.parse_qs(parsed.query)["session"][0]
             origin = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
+            invalid = urllib.request.Request(origin + "/api/invalid-amount", headers={"Authorization": "Bearer " + token})
+            try:
+                urllib.request.urlopen(invalid, timeout=10)
+            except urllib.error.HTTPError as error:
+                assert error.code == 400
+                hint = urllib.parse.unquote(error.headers["X-Calabash-Validation"])
+                assert hint == json.load(error)["error"]["message"] == "第 3 行，金额不是有效数字，请检查后重试"
+            else:
+                raise AssertionError("Invalid amount was accepted")
             page = urllib.request.Request(origin + "/", headers={"Authorization": "Bearer " + token})
             with urllib.request.urlopen(page, timeout=10) as response:
                 html = response.read().decode()

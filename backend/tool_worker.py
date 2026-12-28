@@ -9,6 +9,7 @@ import sys
 import types
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -30,7 +31,7 @@ def create_tool_app(config):
         yield
         await sdk.shutdown()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    from service.tools.api_errors import failure, install
+    from service.tools.api_errors import failure, install, validation_message
     install(app, source_root, sdk.diagnostics)
 
     @app.middleware('http')
@@ -62,6 +63,12 @@ def create_tool_app(config):
                 response.headers.append('Set-Cookie', f"{cookie}={config['token']}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned")
             else:
                 response.set_cookie(cookie, config['token'], httponly=True, samesite='strict')
+        # Reserve this header for the host. A tool-supplied error response cannot opt in.
+        del response.headers['X-Calabash-Validation']
+        if response.status_code in (400, 422):
+            validation = validation_message(getattr(request.state, 'validation_detail', None))
+            if validation:
+                response.headers['X-Calabash-Validation'] = quote(validation, safe='')
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response

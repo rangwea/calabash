@@ -77,6 +77,54 @@ class CRMContractTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(404, (await client.get(f'/api/customers/{customer_id}')).status_code)
 
 
+    async def test_only_safe_business_input_messages_reach_the_page(self):
+        from urllib.parse import unquote
+
+        from core.i18n import set_language
+        source = self.root / 'backend/main.py'
+        source.write_text(source.read_text() + '''
+    from fastapi import HTTPException
+    from fastapi.responses import JSONResponse
+
+    @app.post('/api/validate')
+    def validate(payload: dict):
+        if payload.get('forge'):
+            return JSONResponse({}, status_code=400, headers={'X-Calabash-Validation': 'secret-value'})
+        raise HTTPException(payload.get('status', 400), detail=payload['detail'])
+''')
+        header = 'X-Calabash-Validation'
+        detail = {'row': 3, 'field': '金额', 'reason': 'number'}
+        async with self.client() as client:
+            for status, value, expected in [
+                (422, detail, '第 3 行，金额不是有效数字，请检查后重试'),
+                (400, '第 3 行金额不是有效数字，请检查后重试', '第 3 行，金额不是有效数字，请检查后重试'),
+                (400, '第 2 行金额为空，请补全后重试', '第 2 行，金额不能为空，请补全后重试'),
+                (400, {'field': 'customer', 'reason': 'missing_column'}, '缺少客户列，请检查表头后重试'),
+            ]:
+                response = await client.post('/api/validate', json={'status': status, 'detail': value})
+                self.assertEqual(status, response.status_code)
+                self.assertEqual(expected, unquote(response.headers[header]))
+                self.assertEqual(expected, response.json()['error']['message'])
+            with self.assertLogs('service.tools.api_errors', level='ERROR') as logs:
+                for value in [
+                    {'forge': True}, {'detail': detail, 'status': 500}, {'detail': detail, 'status': 403},
+                    {'detail': '第 3 行金额不是有效数字，请检查后重试 secret-value'},
+                    {'detail': 'ValueError: /private/secret-value'},
+                    *({'detail': {**detail, **bad}} for bad in [
+                        {'row': True}, {'row': 0}, {'row': -2}, {'row': 10000000}, {'row': 'secret-value'},
+                        {'field': 'secret-value'}, {'field': []}, {'reason': {}}, {'reason': 'secret-value'},
+                        {'value': 'secret-value'},
+                    ]),
+                ]:
+                    response = await client.post('/api/validate', json=value)
+                    self.assertNotIn(header, response.headers)
+                    self.assertNotIn('secret-value', response.text)
+                    self.assertNotIn('第 3 行', response.text)
+            self.assertNotIn('secret-value', str(logs.output))
+            set_language('en')
+            response = await client.post('/api/validate', json={'detail': detail})
+            self.assertIn('Row 3 — Amount must be a valid number', unquote(response.headers[header]))
+
     async def test_errors_keep_operation_and_frames_without_input_or_exception_values(self):
         source = self.root / 'backend/main.py'
         source.write_text(source.read_text() + '''

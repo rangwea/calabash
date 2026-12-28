@@ -33,6 +33,35 @@ class HarnessToolRoundtripTests(unittest.IsolatedAsyncioTestCase):
                 await dispatch('tools.close', {'project': 'demo', 'name': 'counter'})
             self.assertFalse(workers.items)
 
+    async def test_file_input_diagnostic_and_rebuild(self):
+        from service.tools import harness_workspace as workspace
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'USERPROFILE': home}):
+            session = 'input-contract'
+            self.addCleanup(workspace.release, session)
+            target = {'project': 'demo', 'name': 'counter'}
+            for path, content in fixture().items():
+                await workspace.agent_call(session, path.replace('/', '-'), 'write_tool_file',
+                                           {**target, 'path': path, 'content': content})
+            module = {**target, 'path': 'backend/files.py'}
+            for i, expr in enumerate(['set(sdk.inputs())', 'set(sdk.inputs() or [])', 'frozenset(sdk.inputs())']):
+                if i:
+                    await workspace.agent_call(session, f'read-{i}', 'read_tool_file', module)
+                await workspace.agent_call(session, f'bad-{i}', 'write_tool_file',
+                                           {**module, 'content': f'def ids(sdk):\n    return {expr}\n'})
+                failed = await workspace.agent_call(session, f'build-{i}', 'check_tool_build', target)
+                self.assertEqual('failed', failed['state'])
+                diagnostic, = failed['diagnostics']
+                self.assertEqual(('SOURCE', module['path'], 2), (diagnostic['code'], diagnostic['file'], diagnostic['line']))
+                self.assertIn('item["id"]', diagnostic['message'])
+            await workspace.agent_call(session, 'reread', 'read_tool_file', module)
+            content = ('# set(sdk.inputs())\ndef ids(sdk):\n'
+                       '    return {item["id"] for item in sdk.inputs() if item["status"] == "ready"}\n'
+                       'def other(client):\n    return set(client.inputs())\n')
+            await workspace.agent_call(session, 'fix', 'write_tool_file', {**module, 'content': content})
+            checked = await workspace.agent_call(session, 'rebuild', 'check_tool_build', target)
+            self.assertEqual('passed', checked['state'])
+            self.assertNotEqual(failed['revision'], checked['revision'])
+
     async def test_agent_draft_manual_preview_and_confirmed_publication(self):
         from service.tools import harness_workspace as workspace
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'HOME': home, 'USERPROFILE': home}):

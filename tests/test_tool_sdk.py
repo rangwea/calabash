@@ -22,10 +22,11 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
     async def test_inputs_append_remove_and_reject_changed_snapshots(self):
         one = await self.sdk.upload_input(UploadFile(io.BytesIO(b'one'), filename='one.txt'))
         two = await self.sdk.upload_input(UploadFile(io.BytesIO(b'two'), filename='two.txt'))
-        self.assertEqual(2, len(self.sdk.inputs()))
+        self.assertEqual({one['id'], two['id']}, {item['id'] for item in self.sdk.inputs() if item['status'] == 'ready'})
         path = self.sdk.input_path(one['id']); path.write_text('changed')
         with self.assertRaises(ValueError):
             self.sdk.input_path(one['id'])
+        self.assertEqual({two['id']}, {item['id'] for item in self.sdk.inputs() if item['status'] == 'ready'})
         self.sdk.remove_input(two['id'])
         self.assertEqual(1, len(self.sdk.inputs()))
 

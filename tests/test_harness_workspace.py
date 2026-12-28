@@ -126,7 +126,7 @@ class HarnessWorkspaceTests(unittest.IsolatedAsyncioTestCase):
             await self.call('write_tool_file', path='frontend/App.tsx', content='export default function App(){return <main>Stale</main>}')
 
     async def test_agent_cannot_run_publish_delete_or_read_arbitrary_paths(self):
-        for operation in ['run', 'publish', 'delete', 'shell']:
+        for operation in ['run', 'publish', 'delete', 'shell', 'example_begin', 'example_upload', 'analyze_examples']:
             with self.assertRaises(ValueError):
                 await self.call(operation)
         await self.create()

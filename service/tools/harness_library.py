@@ -6,9 +6,10 @@ from difflib import SequenceMatcher
 from uuid import uuid4
 
 from core.local_paths import app_dir
+from service.files.example_analysis import MAX_ROWS, analyze
 from service.tools import harness_workspace as workspace
 from service.tools import tool_bundles as bundles
-from service.tools import work_drafts
+from service.tools import tool_execution, work_drafts
 from service.tools.source_credentials import strip_credentials
 from service.tools.tool_workers import build_bundle, workers
 
@@ -109,10 +110,26 @@ async def dispatch(operation, params):
             raise ValueError('Deletion confirmation required')
         bundles.delete(params['project'], params['name'], params['revision'])
         return {'deleted': True}
+    if operation == 'example_begin' and set(params) == {'format'} and params['format'] in ('xlsx', 'csv'):
+        return {'ticket': _ticket('example', data=bytearray(), format=params['format'])}
+    if operation == 'analyze_examples' and set(params) == {'items'}:
+        items = params['items']
+        if not isinstance(items, list) or not 1 <= len(items) <= 2:
+            raise ValueError('Select one or two tables')
+        examples = []
+        for item in items:
+            value = _get(item['ticket'], 'example')
+            sheet, header = item['sheet'], item['header']
+            if type(sheet) is not int or not 0 <= sheet < 64 or type(header) is not int or not 0 <= header <= MAX_ROWS:
+                raise ValueError('Invalid table selection')
+            examples.append((bytes(value['data']), value['format'], sheet, header))
+        for item in items:
+            _tickets.pop(item['ticket'], None)
+        return await tool_execution.io(analyze, examples)
     if operation == 'begin' and not params:
         return {'ticket': _ticket('upload', data=bytearray())}
-    if operation == 'upload' and set(params) == {'ticket', 'offset', 'data'}:
-        value = _get(params['ticket'], 'upload')
+    if operation in ('upload', 'example_upload') and set(params) == {'ticket', 'offset', 'data'}:
+        value = _get(params['ticket'], 'example' if operation == 'example_upload' else 'upload')
         if type(params['offset']) is not int or params['offset'] != len(value['data']):
             raise ValueError('Unexpected archive offset')
         if not isinstance(params['data'], str) or len(params['data']) > CHUNK * 4 // 3:

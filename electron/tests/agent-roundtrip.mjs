@@ -63,6 +63,19 @@ try {
   const { default: Loop } = await load('packages/core/agent-loop/lib/index.js');
   await ctx.plugin(LlmRuntime); await ctx.plugin(Sessions);
   await ctx.plugin(Native); await ctx.plugin(Agents); await ctx.plugin(Loop, { agents: [] });
+  const { inspectArchive, exportArchive, uploadFile } = await load('packages/client/calabash-workspace/lib/types/client/library-transfer.js');
+  const library = async (operation, args) => ctx.calabashWorkspace.library(operation, JSON.stringify(args));
+  const { exampleSummary } = await load('packages/client/calabash-workspace/lib/types/client/example-analysis.js');
+  const items = [];
+  for (const sample of ['Customer,Amount\nPrivateA,127\nPrivateA,261\nPrivateB,151','Customer,Total\nPrivateA,388\nPrivateB,151']) {
+    const ticket = await uploadFile(library, new File([sample], 'sensitive-filename.csv'), 'csv');
+    items.push({ ticket, sheet: 0, header: 0 });
+  }
+  const analysis = JSON.parse(await library('analyze_examples', { items }));
+  const summary = exampleSummary(analysis, (_, en) => en);
+  assert.match(summary, /SUM\("Amount"\)/);
+  assert.doesNotMatch(summary, /PrivateA|PrivateB|388|sensitive-filename/);
+  assert.equal(JSON.parse(await ctx.calabashWorkspace.state('loop-session')), null);
   const loopFiles = { ...files, 'MEMORY.md': 'Keep amounts to two decimals.', 'tool.json': JSON.stringify({ ...JSON.parse(files['tool.json']), name: 'loop_counter' }) };
   const script = [{ operation: 'instructions' }, { operation: 'read_action_api', action_id: 'ai.text' }, { operation: 'read_tool_template', project: 'demo', name: 'loop_counter' },
     ...Object.entries(loopFiles).map(([path, content]) => ({ operation: 'write_tool_file', project: 'demo', name: 'loop_counter', path, content })),
@@ -95,7 +108,7 @@ try {
     const timer = setTimeout(() => { dispose(); reject(new Error('Synthetic Agent loop timed out')); }, 45000);
     const dispose = ctx.on('agent/status', ({ agent: subject, status }) => { if (subject === agent && status === 'idle') { clearTimeout(timer); dispose(); resolve(); } });
   });
-  agent.followup(createUserMessage({ content: [{ type: 'text', text: '@ui:soft Create a synthetic counter office tool.' }], source: { kind: 'user' } }));
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: '@ui:soft Create a synthetic counter office tool.\n' + summary }], source: { kind: 'user' } }));
   await idle;
   const recorded = events.filter(item => item.session === 'loop-session').map(item => item.event);
   assert.equal(recorded.filter(event => event.type === 'tool/call').length, scriptedCalls);
@@ -129,8 +142,6 @@ try {
   const inherited = JSON.parse(await ctx.calabashWorkspace.agent('read_ui_preset', {}, 'loop-session', 'inherit-style'));
   assert.equal(inherited.id, 'soft'); assert.equal(inherited.selected_by, 'snapshot');
   // Exercise the renderer's shipping chunk transfer through the real Host and stdio.
-  const { inspectArchive, exportArchive } = await load('packages/client/calabash-workspace/lib/types/client/library-transfer.js');
-  const library = async (operation, args) => ctx.calabashWorkspace.library(operation, JSON.stringify(args));
   const archiveBytes = execFileSync(process.env.CALABASH_PYTHON, ['-c', "import io,sys,json; from zipfile import ZipFile; from tests.test_tool_bundles import fixture; files=fixture('library_counter'); stream=io.BytesIO(); archive=ZipFile(stream,'w'); [archive.writestr(path,content) for path,content in files.items()]; archive.close(); sys.stdout.buffer.write(stream.getvalue())"], { cwd: root, env: process.env });
   const inspected = await inspectArchive(library, new File([archiveBytes], 'tool.zip'));
   assert.equal(inspected.manifest.name, 'library_counter'); assert.equal(inspected.revision, '');

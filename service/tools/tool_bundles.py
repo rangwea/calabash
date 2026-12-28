@@ -52,10 +52,31 @@ def revision(files):
     return hashlib.sha256(json.dumps(files, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def validate(files, project=None, name=None, *, check_source=True):
+class InputContractError(ValueError):
+    def __init__(self, path, line):
+        self.path = path
+        self.line = line
+        super().__init__('sdk.inputs() returns file dictionaries. For file IDs use '
+                         '{item["id"] for item in sdk.inputs() if item["status"] == "ready"}.')
+
+
+def _check_input_sets(tree, path):
+    for node in ast.walk(tree):
+        match node:
+            case ast.Call(func=ast.Name(id='set' | 'frozenset'), args=[arg], keywords=[]):
+                # The model also generates set(sdk.inputs() or []).
+                if isinstance(arg, ast.BoolOp) and isinstance(arg.op, ast.Or):
+                    arg = arg.values[0]
+                match arg:
+                    case ast.Call(func=ast.Attribute(value=ast.Name(id='sdk'), attr='inputs'), args=[], keywords=[]):
+                        raise InputContractError(path, node.lineno)
+
+
+def validate(files, project=None, name=None, *, check_source=True, for_build=False):
     if not isinstance(files, dict) or not 3 <= len(files) <= MAX_FILES:
         raise ValueError('Invalid tool files')
     total = 0
+    main = None
     names = set()
     for path, content in files.items():
         safe_path(path)
@@ -68,14 +89,17 @@ def validate(files, project=None, name=None, *, check_source=True):
             validate_source_file(path, content)
         total += len(content.encode())
         if path.endswith('.py'):
-            ast.parse(content, filename=path)
+            parsed = ast.parse(content, filename=path)
+            if path == 'backend/main.py':
+                main = parsed
+            if for_build and path.startswith('backend/'):
+                _check_input_sets(parsed, path)
     if total > MAX_TOTAL:
         raise ValueError('Tool bundle too large')
     manifest = validate_manifest(files, project, name)
     if not files.get('frontend/App.tsx') or not files.get('backend/main.py'):
         raise ValueError('App.tsx and backend/main.py are required')
-    tree = ast.parse(files['backend/main.py'])
-    if not any(isinstance(node, ast.FunctionDef) and node.name == 'setup' for node in tree.body):
+    if not any(isinstance(node, ast.FunctionDef) and node.name == 'setup' for node in main.body):
         raise ValueError('Backend must define setup(app, sdk), without starting a server')
     return manifest
 

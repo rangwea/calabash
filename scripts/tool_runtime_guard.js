@@ -26,6 +26,14 @@
       throw new Error(friendly)
     }
     if (!response.ok) {
+      if (!response.redirected && (response.status === 400 || response.status === 422)) {
+        const hint = response.headers?.get('X-Calabash-Validation')
+        if (hint && hint.length <= 1024) {
+          let message
+          try { message = decodeURIComponent(hint) } catch { /* malformed header: use generic message */ }
+          if (message) throw new Error(message)
+        }
+      }
       report('request_failed', url.pathname, response.status, response.status >= 500, response.headers?.get('X-Calabash-Request-Id') || '')
       const message = response.status >= 500 ? friendly : en ? 'Please check your entries or selected files and try again.' : '请检查填写的内容或所选文件后重试'
       throw new Error(message)

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import traceback
 from pathlib import Path
 from typing import get_args
@@ -13,6 +14,43 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
 from core.i18n import t
+
+# Only host-owned labels and templates reach the page. Never forward detail or input values.
+_FIELDS = {
+    'amount': '金额', 'total': '总额', 'quantity': '数量', 'price': '单价',
+    'customer': '客户', 'name': '名称', 'date': '日期', 'id': '编号',
+}
+_REASONS = {
+    'required': '{field}不能为空，请补全后重试',
+    'number': '{field}不是有效数字，请检查后重试',
+    'date': '{field}不是有效日期，请检查后重试',
+    'duplicate': '{field}重复，请检查后重试',
+    'range': '{field}超出允许范围，请检查后重试',
+    'missing_column': '缺少{field}列，请检查表头后重试',
+}
+
+
+def validation_message(detail):
+    if type(detail) is str:
+        # Recognize the exact amount checks emitted by existing spreadsheet tools.
+        match = re.fullmatch(r'第 ([1-9][0-9]{0,6}) 行金额(为空，请补全|不是有效数字，请检查)后重试', detail)
+        if not match:
+            return None
+        detail = {'row': int(match[1]), 'field': 'amount', 'reason': 'required' if match[2].startswith('为空') else 'number'}
+    if type(detail) is not dict or len(detail) > 3 or detail.keys() - {'field', 'reason', 'row'}:
+        return None
+    field, reason, row = detail.get('field'), detail.get('reason'), detail.get('row')
+    if type(field) is not str or type(reason) is not str or reason not in _REASONS:
+        return None
+    label = _FIELDS.get(field, field)
+    if label not in _FIELDS.values():
+        return None
+    message = t(_REASONS[reason], field=t(label))
+    if 'row' not in detail:
+        return message
+    if type(row) is int and 1 <= row <= 9_999_999:
+        return t('第 {row} 行，{message}', row=row, message=message)
+    return None
 
 
 def field_names(route):
@@ -63,6 +101,13 @@ def failure(request, error, root, diagnostics=None):
         code = {404: 'not_found', 409: 'conflict'}.get(status, 'invalid_request' if status < 500 else 'operation_failed')
         if status < 500:
             message = t('请检查填写的内容或所选文件后重试')
+        if status in (400, 422) and not request.url.path.startswith('/api/sdk/'):
+            safe = validation_message(error.detail)
+            if safe:
+                # Expected business input errors do not indicate a broken preview.
+                request.state.validation_detail = error.detail
+                return JSONResponse({'error': {'code': 'invalid_input', 'message': safe, 'request_id': request_id}},
+                                    status_code=status, headers={'X-Calabash-Request-Id': request_id})
     frames = []
     for frame in traceback.extract_tb(error.__traceback__):
         try:

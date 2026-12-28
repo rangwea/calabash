@@ -15,6 +15,8 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { ExampleButton } from './example-dialog.tsx'
 import css from './tools.module.css'
 import { createOperations } from './operations.ts'
 import { inspectArchive, exportArchive } from './library-transfer.ts'
@@ -24,7 +26,7 @@ import { PreviewDiscovery } from './preview-discovery.ts'
 import { registerActionMentions } from './action-mentions.ts'
 import { registerUIStyles } from './ui-styles.tsx'
 import type { UIPreset, ToolEntry, Preview, ToolTarget } from '../types.ts'
-declare module '@deepseek-ai/dsh-api-session-controller/client' { interface SessionReferenceSourceMap { calabashRepair: unknown } }
+declare module '@deepseek-ai/dsh-api-session-controller/client' { interface SessionReferenceSourceMap { calabashRepair: unknown; calabashExample: unknown } }
 declare module '@deepseek-ai/dsh-client-ui-context-menu/client' { interface ContextMenuTargetMap { calabashTool: ToolEntry } }
 const panel = 'calabash-tools' as MainPanelId
 const schedulesPanel = 'calabash-schedules' as MainPanelId
@@ -68,6 +70,28 @@ function install(ctx: Context): void {
   const library = async (action: string, args: Record<string, unknown>) => action === 'import'
     ? operation('library.action', { operation: action, arguments: args })
     : unwrap(await wire.library(action, JSON.stringify(args)))
+  type SessionId = Awaited<ReturnType<typeof ctx.sessions.create>>
+  const sendExample = async (message: string, current?: SessionId) => {
+    let session = current
+    if (!session) {
+      const destination = ctx.workspaces.list.getSnapshot().items[0] ?? await ctx.workspaces.initializeDefault()
+      if (!destination) throw new Error('No workspace')
+      session = await ctx.sessions.create({ workspaceId: destination.workspaceId })
+    }
+    const result = await ctx.sessions.using(session, {source:'calabashExample'}, async reference => {
+      const binding = await reference.ready
+      return binding.session.prompt([{type:'text', text:message}], 'queue')
+    })
+    if (!result.ok) throw new Error('Message not accepted')
+    if (!current) ctx.uiWorkspace.openSession(session)
+  }
+  function ChatExample({ sessionId }: { sessionId: SessionId }) {
+    const t = useCopy()
+    return <ExampleButton key={sessionId} compact t={t} call={library} send={message => sendExample(message, sessionId)}/>
+  }
+  ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left', id: 'calabash.examples', inject: sessionId => ({sessionId}),
+  }, ChatExample)))
   registerActionMentions(ctx, async () => JSON.parse(unwrap(await wire.actionCatalog())))
   registerUIStyles(ctx, async () => JSON.parse(unwrap(await wire.uiPresets())) as UIPreset[])
   const copy = (zh: string, en: string) => ctx.locale.getSnapshot().active === 'zh' ? zh : en
@@ -258,7 +282,7 @@ function install(ctx: Context): void {
       ],
     }), [busy])
     return <section ref={libraryContainer} style={{ height: '100%', display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
-      {!showSchedules && <header style={{ ...row, padding: '16px 24px', borderBottom: '1px solid #edf0f4' }}><strong style={{ flex: 1 }}>{t('我的工具', 'My tools')}</strong>{hostPending > 0 && <span role="status" style={{fontSize:12,color:'#738291'}}>{t('正在处理任务…', 'Processing tasks…')}</span>}<input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file) }} /><button style={button} disabled={busy} onClick={() => input.current?.click()}>{t('导入工具', 'Import tool')}</button><button style={button} onClick={() => { void load() }}>{t('刷新列表', 'Refresh')}</button></header>}
+      {!showSchedules && <header style={{ ...row, padding: '16px 24px', borderBottom: '1px solid #edf0f4' }}><strong style={{ flex: 1 }}>{t('我的工具', 'My tools')}</strong>{hostPending > 0 && <span role="status" style={{fontSize:12,color:'#738291'}}>{t('正在处理任务…', 'Processing tasks…')}</span>}<ExampleButton t={t} call={library} send={sendExample} disabled={busy}/><input ref={input} type="file" accept=".zip,application/zip" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file) }} /><button style={button} disabled={busy} onClick={() => input.current?.click()}>{t('导入工具', 'Import tool')}</button><button style={button} onClick={() => { void load() }}>{t('刷新列表', 'Refresh')}</button></header>}
       {showSchedules && <Schedules tools={tools} call={scheduleCall} t={t} rows={plans.rows} failed={plans.failed} refresh={plans.refresh} focus={scheduleFocus}/>}
       {error && <p role="alert" style={{ margin: 12, color: '#a34635' }}>{error}</p>}
       {memory.panel}

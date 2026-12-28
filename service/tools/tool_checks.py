@@ -29,7 +29,7 @@ class Check:
 def compiler_version():
     node, script = frontend_runtime()
     paths = [Path(node), script, script.parent / 'tool_runtime_ui.tsx', script.parent / 'tool_api_client.ts', script.parent / 'tool_ai_result.ts',
-             Path(__file__).with_name('api_contracts.py'),
+             Path(__file__).with_name('api_contracts.py'), Path(__file__).with_name('tool_bundles.py'),
              script.parent.parent / 'component/frontend_probe.js', ROOT / 'package-lock.json']
     return tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in paths if p.exists())
 

@@ -88,10 +88,12 @@ async def build_bundle(files):
     root = app_dir() / 'builds' / uuid4().hex
     root.mkdir(parents=True, mode=0o700)
     try:
-        bundles.validate(files)
+        bundles.validate(files, for_build=True)
     except (ValueError, SyntaxError) as error:
         diagnostic = {'code': 'SOURCE', 'message': 'Working source is incomplete or invalid. Check tool.json and the required frontend/App.tsx and backend/main.py files.'}
-        if isinstance(error, SyntaxError):
+        if isinstance(error, bundles.InputContractError):
+            diagnostic.update(file=error.path, line=error.line, message=str(error))
+        elif isinstance(error, SyntaxError):
             diagnostic.update(file=error.filename, line=error.lineno, message='Python syntax error. Read this line in the working source and correct it.')
         (root / 'build.log').write_text('Working source validation failed', encoding='utf-8')
         (root / 'build-diagnostics.json').write_text(json.dumps(diagnostic), encoding='utf-8')

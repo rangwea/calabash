@@ -39,6 +39,7 @@ Explore the [product website](https://rangwea.github.io/calabash/?lang=en) and [
 - **Interfaces you can use:** forms, tables, charts and interactive previews.
 - **Local file workflows:** choose files, run individual or batch jobs, follow progress and result history, and deliver new output files.
 - **Controlled execution:** duplicate-submission prevention and safe cancellation. With your confirmation, send a necessary error summary to the agent for repair, then retry manually.
+- **Create from example** in My Tools starts a new chat. The table button in chat uses the current conversation. Analyze one .xlsx or .csv file or compare before and after files locally. Check the sheet, header and suggested rules, then edit and send the summary. The original files stay local. Only confirm reusable rules for application memory.
 - **Application memory** lets you ask AI to remember, update or forget rules in a tool conversation. Review saved rules in My Tools. The optional `MEMORY.md` accompanies tool reads sent to the selected model. Keep sensitive data out. ZIP exports omit memory by default.
 - **Local storage and sharing:** organize tools by project and import or export local tool ZIPs.
 - **Extensible runtime capabilities:** common document, spreadsheet and image libraries are bundled. Optional capabilities such as FFmpeg are imported as local signed plugin ZIPs.

@@ -1,16 +1,22 @@
-/** Bounded ZIP transfer. The host validates source before user-confirmed installation. */
+/** Bounded local transfers. The host validates source before user-confirmed installation. */
 export type LibraryCall = (operation: string, args: Record<string, unknown>) => Promise<string>
 const chunkSize = 192 * 1024
 export const maxArchiveBytes = 8 * 1024 * 1024
-export async function inspectArchive(call: LibraryCall, file: File): Promise<{ ticket: string; hasMemory: boolean; manifest: { project: string; name: string; title?: string; description?: string }; revision: string }> {
+export async function uploadFile(call: LibraryCall, file: File, format?: 'xlsx' | 'csv'): Promise<string> {
   if (!file.size || file.size > maxArchiveBytes) throw new Error('Invalid archive size')
-  const { ticket } = JSON.parse(await call('begin', {})) as { ticket: string }
+  const { ticket } = JSON.parse(await call(format ? 'example_begin' : 'begin', format ? { format } : {})) as { ticket: string }
   try {
     for (let offset = 0; offset < file.size; offset += chunkSize) {
       const bytes = new Uint8Array(await file.slice(offset, offset + chunkSize).arrayBuffer())
       let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte)
-      await call('upload', { ticket, offset, data: btoa(binary) })
+      await call(format ? 'example_upload' : 'upload', { ticket, offset, data: btoa(binary) })
     }
+    return ticket
+  } catch (error) { await call('discard', { ticket }).catch(() => undefined); throw error }
+}
+export async function inspectArchive(call: LibraryCall, file: File): Promise<{ ticket: string; hasMemory: boolean; manifest: { project: string; name: string; title?: string; description?: string }; revision: string }> {
+  const ticket = await uploadFile(call, file)
+  try {
     return { ...JSON.parse(await call('inspect', { ticket })), ticket }
   } catch (error) { await call('discard', { ticket }).catch(() => undefined); throw error }
 }

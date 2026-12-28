@@ -151,3 +151,23 @@
 .memoryChanges span { min-width: 0; white-space: pre-wrap; }
 .memoryChanges [data-kind='removed'] { background: #fff0ef; color: #942c27; }
 .memoryChanges [data-kind='added'] { background: #e8f7ef; color: #126440; }
+
+.exampleIcon, .exampleStart, .examples button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 6px; border: 1px solid #dce3e9; padding: 6px 12px; cursor: pointer; font-size: 13px; background: var(--dsw-alias-bg-module-platform,#fff); color: var(--dsw-alias-label-secondary,#46596a); }
+.exampleIcon { padding: 4px; background: transparent; color: inherit; border: 0; }
+.exampleIcon:hover, .exampleStart:hover, .examples button:hover { background: #8396ab20; }
+.examples { width: min(560px, 87vw); max-height: 85vh; overflow: auto; padding: 22px; border: 0; border-radius: 14px; background: var(--dsw-alias-bg-module-platform,#fff); color: var(--dsw-alias-label-primary,#263848); box-shadow: 0 12px 48px #16243526; font: 14px/1.5 system-ui; text-align: left; white-space: normal; }
+.examples::backdrop { background: #16243550; }
+.examples h3 { font-size: 18px; margin: 0 0 14px; }
+.examples fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
+.examples p, .examples small { font-size: 12px; color: var(--dsw-alias-label-secondary,#526473); }
+.examples [role=alert] { color: #bc4238; }
+.examples label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
+.exampleModes, .examples footer, .exampleFile { display: flex; gap: 8px; flex-wrap: wrap; }
+.exampleFile { background: #8294aa0f; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+.exampleFile label:first-child { flex: 2 1 185px; }
+.exampleFile label:not(:first-child) { flex: 1 1 80px; }
+.examples input, .examples textarea, .examples select { box-sizing: border-box; min-width: 0; width: 100%; padding: 6px; border: 1px solid #8499af66; border-radius: 6px; background: transparent; color: inherit; font: inherit; }
+.examples textarea { resize: vertical; line-height: 1.6; }
+.examples footer { justify-content: flex-end; margin-top: 16px; }
+.examples button[aria-pressed=true], .examples footer button:last-child { background: #226959; color: white; border-color: transparent; }
+.examples button:disabled { opacity: .5; cursor: default; }

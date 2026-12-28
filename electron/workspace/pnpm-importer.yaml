@@ -1,5 +1,8 @@
   packages/client/calabash-workspace:
     dependencies:
+      '@deepseek-ai/dsh-client-ui-conversation':
+        specifier: workspace:*
+        version: link:../ui-conversation
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm
