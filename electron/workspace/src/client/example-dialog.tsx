@@ -1,13 +1,14 @@
+import type { Sample } from './example-acceptance.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { maxArchiveBytes, uploadFile, type LibraryCall } from './library-transfer.ts'
 import { exampleSummary, type Analysis } from './example-analysis.ts'
 import css from './tools.module.css'
 
 type Copy = (zh: string, en: string) => string
-type Selection = { file?: File | undefined; sheet: number; header: number; sheets?: string[] | undefined }
+type Selection = { columns?: string[]; file?: File | undefined; sheet: number; header: number; sheets?: string[] | undefined }
 const blank = (): Selection => ({ sheet: 0, header: 0 })
 
-type Props = { t: Copy; call: LibraryCall; send: (message: string) => Promise<void>; compact?: boolean; disabled?: boolean }
+type Props = { t: Copy; call: LibraryCall; send: (message: string, samples?: Sample[]) => Promise<void>; compact?: boolean; disabled?: boolean }
 export function ExampleButton(props: Props) {
   const [open, setOpen] = useState(false)
   const label = props.t('从示例创建', 'Create from example')
@@ -25,6 +26,7 @@ function ExampleDialog({ t, call, send, compact, close }: Props & { close: () =>
   const dialog = useRef<HTMLDialogElement>(null)
   const [items, setItems] = useState<Selection[]>([blank()])
   const [summary, setSummary] = useState<string | null>(null)
+  const [retain, setRetain] = useState(false)
   const [goal, setGoal] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -44,7 +46,7 @@ function ExampleDialog({ t, call, send, compact, close }: Props & { close: () =>
       if (result.tables?.length !== items.length) throw new Error('Incomplete analysis')
       setItems(items.map((item, i) => {
         const table = result.tables[i]!
-        return { ...item, sheets: table.sheets, header: table.header }
+        return { ...item, columns: table.columns?.map(c=>c.name) ?? [], sheets: table.sheets, header: table.header }
       }))
       if (result.tables.some(v => v.oversize)) {
         setError(t('工作表超出分析范围。请选择其他工作表或缩小样例。', 'Sheet exceeds limits. Choose a different sheet or a smaller sample.'))
@@ -55,7 +57,7 @@ function ExampleDialog({ t, call, send, compact, close }: Props & { close: () =>
         return
       }
       const task = compact ? t('结合当前对话，根据示例创建或修改工具。', 'Use the examples to create or update the tool in this conversation.') : t('请根据示例新建一个可重复使用的工具。', 'Create a reusable tool from these examples.')
-      setSummary([task, t('重要规则有歧义时先问我，只将确认的长期规则写入应用记忆。', 'Ask about ambiguous rules. Keep only confirmed long-term rules in application memory.'), goal.trim(), exampleSummary(result, t)].filter(Boolean).join('\n\n'))
+      setSummary([task, t('重要规则有歧义时先问我，只将确认的长期规则写入应用记忆。', 'Ask about ambiguous rules. Keep only confirmed long-term rules in application memory.'), retain ? t('为本地示例验收登记 tool.json 的 example.operation，复用页面真实文件处理接口。', 'Declare example.operation in tool.json for the same real processing endpoint as the UI.') : '', goal.trim(), exampleSummary(result, t)].filter(Boolean).join('\n\n'))
     } catch {
       setError(t('无法分析。请检查文件格式、大小和表头，或用较小的未加密样例重试。', 'Check the file type, size and header, or retry with a smaller unencrypted example.'))
     } finally {
@@ -66,7 +68,7 @@ function ExampleDialog({ t, call, send, compact, close }: Props & { close: () =>
   const submit = async () => {
     if (busy || !summary?.trim() || summary.length > 12000) return
     setBusy(true); setError('')
-    try { await send(summary); close() }
+    try { await send(summary, retain ? items.map(({file,header,sheet,columns})=>({file:file!,header,sheet,columns:columns ?? []})) : undefined); close() }
     catch { setError(t('请检查会话和模型，确认消息是否已发送后再重试。', 'Check the conversation and model before retrying.')); setBusy(false) }
   }
   return <dialog ref={dialog} className={css.examples} aria-label={t('表格示例', 'Sample tables')} onKeyDown={e => e.stopPropagation()} onPaste={e => e.stopPropagation()} onCancel={e => busy ? e.preventDefault() : close()}>
@@ -82,6 +84,7 @@ function ExampleDialog({ t, call, send, compact, close }: Props & { close: () =>
           {item.sheets.map((name, j) => <option key={j} value={j}>{name}</option>)}</select></label>}
         <label>{t('表头行', 'Header row')}<input type="number" min={1} max={20000} placeholder={t('自动', 'Auto')} value={item.header || ''} onChange={e => change(i, {...item, header:Number(e.target.value)})}/></label>
       </div>)}
+      {summary === null && <label className={css.keepSample}><input type="checkbox" checked={retain} onChange={e=>setRetain(e.target.checked)}/>{t('本次会话保留示例供验收，退出后释放。运行前需确认。','Keep samples in memory for this session until exit. Confirm before running.')}</label>}
       {summary === null ? <label>{t('你想做什么？（可选）', 'What should the tool do? (optional)')}<textarea rows={2} maxLength={2000} value={goal} onChange={e => setGoal(e.target.value)}/></label> :
         <label>{t('即将发送的消息 · 可编辑', 'Message to send · editable')}
           <textarea rows={11} spellCheck={false} value={summary} onChange={e => setSummary(e.target.value)} />

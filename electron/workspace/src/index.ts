@@ -144,7 +144,7 @@ export default class CalabashWorkspace extends TypertRemoteService {
   async startOperation(operation: string, input: string, requestId: string): Promise<string> {
     if (!/^[a-zA-Z0-9-]{1,80}$/.test(requestId) || input.length > 300000) throw new Error('Invalid task request')
     const params = JSON.parse(input) as Record<string, unknown>
-    const allowed = ['tools.open', 'tools.close', 'workspace.preview', 'workspace.publish', 'library.action']
+    const allowed = ['tools.open', 'tools.close', 'workspace.preview', 'workspace.accept_example', 'workspace.publish', 'library.action']
     if (!allowed.includes(operation) || operation === 'library.action' && params.operation !== 'import') throw new Error('Unsupported task')
     const resource = params.project && params.name ? `tool:${String(params.project)}/${String(params.name)}` : params.session ? `session:${String(params.session)}` : 'library:import'
     return this.tasks.submit(operation, params, resource, `ui:${requestId}`, () => this.bridge.call(operation, params), this.callerScope(params))

@@ -16,6 +16,7 @@ import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { UseContextMenu } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { Acceptance, remember, type Sample } from './example-acceptance.tsx'
 import { ExampleButton } from './example-dialog.tsx'
 import css from './tools.module.css'
 import { createOperations } from './operations.ts'
@@ -67,11 +68,12 @@ function install(ctx: Context): void {
     preview: async (session: string, refresh: boolean) => operation('workspace.preview', { session, refresh }),
     publish: async (session: string, expected: string, replace: string, confirmed: boolean) => operation('workspace.publish', { session, expected, replace_revision: replace, confirmed }),
   }
+  const runAcceptance = operation
   const library = async (action: string, args: Record<string, unknown>) => action === 'import'
     ? operation('library.action', { operation: action, arguments: args })
     : unwrap(await wire.library(action, JSON.stringify(args)))
   type SessionId = Awaited<ReturnType<typeof ctx.sessions.create>>
-  const sendExample = async (message: string, current?: SessionId) => {
+  const sendExample = async (message: string, samples?: Sample[], current?: SessionId) => {
     let session = current
     if (!session) {
       const destination = ctx.workspaces.list.getSnapshot().items[0] ?? await ctx.workspaces.initializeDefault()
@@ -83,11 +85,12 @@ function install(ctx: Context): void {
       return binding.session.prompt([{type:'text', text:message}], 'queue')
     })
     if (!result.ok) throw new Error('Message not accepted')
+    remember(session, samples ? {samples,order:'ordered'} : undefined)
     if (!current) ctx.uiWorkspace.openSession(session)
   }
   function ChatExample({ sessionId }: { sessionId: SessionId }) {
     const t = useCopy()
-    return <ExampleButton key={sessionId} compact t={t} call={library} send={message => sendExample(message, sessionId)}/>
+    return <ExampleButton key={sessionId} compact t={t} call={library} send={(message,samples) => sendExample(message, samples, sessionId)}/>
   }
   ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
     name: 'conversation.input.left', id: 'calabash.examples', inject: sessionId => ({sessionId}),
@@ -407,19 +410,19 @@ function install(ctx: Context): void {
       runtime.busy = true; setOperation('opening'); setNotice(''); setVerification('pending')
       try {
         const value = validPreview(JSON.parse(await api.preview(runtime.session, refresh)) as Preview)
-        if (runtime === previewRuntime.current && currentSession.current === runtime.session) { runtime.opened = true; setPreview(value) }
+        if (runtime === previewRuntime.current && currentSession.current === runtime.session) { runtime.opened = true; setPreview(value); return value }
       } catch {
         if (runtime === previewRuntime.current && currentSession.current === runtime.session) setNotice(t('预览暂时未能打开，请让 AI 检查工具后再重试。', 'Unable to open the preview. Ask AI to check the tool, then retry.'))
       } finally { runtime.busy = false; if (runtime === previewRuntime.current && currentSession.current === runtime.session) setOperation(null) }
     }
     const open = () => openPreview(preview !== null)
-    const repair = async () => {
+    const repair = async (reason = '') => {
       if (repairing || !window.confirm(t('让 AI 检查并修复当前工具？会向当前对话发送修复请求，可能产生模型费用。', 'Ask AI to check and repair this tool? A repair request will be sent in this conversation and may use model credits.'))) return
       setRepairing(true)
       try {
         const result = await ctx.sessions.using(sessionId as Awaited<ReturnType<typeof ctx.sessions.create>>, {source:'calabashRepair'}, async reference => {
           const binding = await reference.ready
-          return binding.session.prompt([{type:'text',text:t('请检查并修复当前工具，保留现有界面、功能和数据。先读取当前源码和 read_preview_diagnostics，结合当前版本的构建诊断做局部修改。不要执行真实写入、删除、导出或模型调用。修改后静态检查，提示我手动刷新和验收。', 'Check and repair the current tool, preserving its UI, features and data. Read current source and read_preview_diagnostics; use current build diagnostics for targeted edits. Do not execute writes, deletes, exports or model calls. Check the build and ask me to refresh and verify manually.')}], 'queue')
+          return binding.session.prompt([{type:'text',text:reason+'\n'+t('请检查并修复当前工具，保留现有界面、功能和数据。先读取当前源码和 read_preview_diagnostics，结合当前版本的构建诊断做局部修改。不要执行真实写入、删除、导出或模型调用。修改后静态检查，提示我手动刷新和验收。', 'Check and repair the current tool, preserving its UI, features and data. Read current source and read_preview_diagnostics; use current build diagnostics for targeted edits. Do not execute writes, deletes, exports or model calls. Check the build and ask me to refresh and verify manually.')}], 'queue')
         })
         if (!result.ok) throw new Error('Repair not accepted')
       } catch { setNotice(t('修复请求暂时未能发送，请在当前对话中重试。', 'Unable to send the repair request. Please retry in this conversation.')) }
@@ -472,6 +475,7 @@ function install(ctx: Context): void {
           <span className={css.previewStatus} data-state={status} role="status" aria-live="polite" aria-atomic="true" tabIndex={0} title={message}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d={status==='passed'?'m8 12 3 3 5-6':status==='failed'?'M12 7v6m0 4h.01':status==='partial'||status==='stale'?'M12 11v6m0-10h.01':'M12 7v5l3 2'}/></svg><span className={css.previewStatusText}>{message}</span></span>
           {canRepair && <button type="button" className={css.previewButton} disabled={repairing||busy} onClick={()=>void repair()}>{repairing?t('正在发送…','Sending…'):t('让 AI 帮我修复','Ask AI to repair')}</button>}
       </div>
+      {preview && <Acceptance refresh={() => openPreview(true)} session={sessionId} preview={preview} t={t} call={library} run={runAcceptance} repair={repair} disabled={busy||repairing||!!conflict} stale={verification==='stale'} />}
       {preview ? <iframe src={preview.url} title={t('工具预览', 'Tool preview')} sandbox="allow-scripts allow-same-origin allow-forms allow-downloads" style={frame} /> : <div style={{ padding: 24, color: '#7d8a97', fontSize: 14 }}>{target ? t('正在检查工具，通过后会自动打开预览。', 'Checking the tool. The preview will open when it passes.') : t('在对话中描述想创建的工具，草稿会关联到这里。', 'Describe the tool you want in the conversation. Its draft will appear here.')}</div>}
     </section>
   }

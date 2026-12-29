@@ -97,6 +97,44 @@ with tempfile.TemporaryDirectory(prefix="calabash-installed-smoke-") as temporar
             instructions = call("agent.call", {"session": "smoke", "call_id": "instructions", "operation": "instructions",
                                                "arguments": {}, "requested_preset": None})
             assert 'item["id"] for item in sdk.inputs()' in instructions["skill"]
+            # A separate draft exercises the packaged ASGI path without a live model.
+            example = base_template("demo", "acceptance")
+            example["tool.json"] = json.dumps({**json.loads(example["tool.json"]), "example": {"operation": "copy_table"}})
+            example["frontend/App.tsx"] = "export default function App(){return <main>Sample</main>}"
+            example["backend/main.py"] = """
+def setup(app, sdk):
+    @app.get('/api/copy', operation_id='copy_table', response_model=int)
+    def copy_table(file_id: str) -> int:
+        out = sdk.output_path('copy.xlsx')
+        out.write_bytes(sdk.input_path(file_id).read_bytes())
+        sdk.add_result(out)
+        return 1
+"""
+            for path, content in example.items():
+                call("agent.call", {"session": "example", "call_id": str(sequence), "operation": "write_tool_file",
+                     "arguments": {"project": "demo", "name": "acceptance", "path": path, "content": content}, "requested_preset": None})
+            preview = call("workspace.preview", {"session": "example", "refresh": False})
+
+            def check_example(expected):
+                items = []
+                for content in (stream.getvalue(), expected):
+                    ticket = call("library.action", {"operation": "example_begin", "arguments": {"format": "xlsx"}})["ticket"]
+                    call("library.action", {"operation": "example_upload", "arguments": {"ticket": ticket, "offset": 0, "data": base64.b64encode(content).decode()}})
+                    items.append({"ticket": ticket, "sheet": 0, "header": 1})
+                return call("workspace.accept_example", {"session": "example", "revision": preview["revision"],
+                              "items": items, "confirmed": True, "order": "ordered"})
+
+            report = check_example(stream.getvalue())
+            assert report["state"] == "passed" and report["actual"] == 2, report
+            book.active["A2"] = "LocalOnly"
+            changed = io.BytesIO()
+            book.save(changed)
+            report = check_example(changed.getvalue())
+            assert report["state"] == "mismatch" and "LocalOnly" not in json.dumps(report)
+            local = call("library.action", {"operation": "example_differences", "arguments": {
+                "session": "example", "revision": preview["revision"], "ticket": report["detailTicket"]}})
+            assert local["details"] == [dict(row=2, column=1, expected="LocalOnly", actual="SampleA")]
+            call("workspace.close", {"session": "example"})
             from scripts.office_library_smoke import BACKEND
             files = base_template("demo", "installed_smoke")
             files["MEMORY.md"] = "Keep the saved message across refreshes."

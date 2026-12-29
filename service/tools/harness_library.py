@@ -88,9 +88,40 @@ def _memory_review(before, after):
     return {'content': content, 'changes': changes}
 
 
+def take_examples(items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 2:
+        raise ValueError('Select one or two tables')
+    examples = []
+    for item in items:
+        value = _get(item['ticket'], 'example')
+        sheet, header = item['sheet'], item['header']
+        if type(sheet) is not int or not 0 <= sheet < 64 or type(header) is not int or not 0 <= header <= MAX_ROWS:
+            raise ValueError('Invalid table selection')
+        examples.append((bytes(value['data']), value['format'], sheet, header))
+    for item in items:
+        _tickets.pop(item['ticket'], None)
+    return examples
+
+
+def difference_ticket(session, revision, details):
+    try:
+        return _ticket('differences', session=session, revision=revision, details=details)
+    except ValueError:
+        return None  # A full transfer queue must not invalidate the comparison.
+
+
 async def dispatch(operation, params):
     if workers.stopping:
         raise ValueError('Calabash is closing')
+    if operation == 'example_differences' and set(params) == {'session', 'revision', 'ticket'}:
+        value = _get(params['ticket'], 'differences')
+        if value['session'] != params['session'] or value['revision'] != params['revision']:
+            raise ValueError('Invalid comparison')
+        _tickets.pop(params['ticket'])
+        target = workspace.state(params['session'])
+        if not target or workspace.read_source(**target)['revision'] != value['revision']:
+            raise ValueError('Stale comparison')
+        return {'details': value['details']}
     if operation == 'memory' and set(params) == {'project', 'name'}:
         source = bundles.read(**params)
         return {'content': strip_credentials(source['files'].get('MEMORY.md', '')), 'revision': source['revision']}
@@ -113,18 +144,7 @@ async def dispatch(operation, params):
     if operation == 'example_begin' and set(params) == {'format'} and params['format'] in ('xlsx', 'csv'):
         return {'ticket': _ticket('example', data=bytearray(), format=params['format'])}
     if operation == 'analyze_examples' and set(params) == {'items'}:
-        items = params['items']
-        if not isinstance(items, list) or not 1 <= len(items) <= 2:
-            raise ValueError('Select one or two tables')
-        examples = []
-        for item in items:
-            value = _get(item['ticket'], 'example')
-            sheet, header = item['sheet'], item['header']
-            if type(sheet) is not int or not 0 <= sheet < 64 or type(header) is not int or not 0 <= header <= MAX_ROWS:
-                raise ValueError('Invalid table selection')
-            examples.append((bytes(value['data']), value['format'], sheet, header))
-        for item in items:
-            _tickets.pop(item['ticket'], None)
+        examples = take_examples(params['items'])
         return await tool_execution.io(analyze, examples)
     if operation == 'begin' and not params:
         return {'ticket': _ticket('upload', data=bytearray())}

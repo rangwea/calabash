@@ -65,6 +65,39 @@ try {
   await ctx.plugin(Native); await ctx.plugin(Agents); await ctx.plugin(Loop, { agents: [] });
   const { inspectArchive, exportArchive, uploadFile } = await load('packages/client/calabash-workspace/lib/types/client/library-transfer.js');
   const library = async (operation, args) => ctx.calabashWorkspace.library(operation, JSON.stringify(args));
+  // Exercise the same uploader, task scope, contract and temporary SDK as the preview.
+  await assert.rejects(() => call('accept_example', {project:'demo', name:'counter'}));
+  const sampleTool = {
+    ...files,
+    'tool.json': JSON.stringify({...JSON.parse(files['tool.json']), name:'example_check', example:{operation:'check_rows'}}),
+    'backend/main.py': `def setup(app, sdk):
+    @app.get('/api/check', operation_id='check_rows', response_model=int)
+    def check_rows(file_id: str) -> int:
+        output = sdk.output_path('checked.csv')
+        output.write_bytes(sdk.input_path(file_id).read_bytes())
+        sdk.add_result(output)
+        return 1
+`,
+  };
+  const session = 'example-session';
+  for (const [path, content] of Object.entries(sampleTool)) {
+    await ctx.calabashWorkspace.agent('write_tool_file', {project:'demo', name:'example_check', path, content}, session, 'example-'+(++sequence));
+  }
+  const { createOperations } = await load('packages/client/calabash-workspace/lib/types/client/operations.js');
+  const run = createOperations(ctx.calabashWorkspace, value=>value);
+  const preview = JSON.parse(await run('workspace.preview', {session,refresh:false}));
+  const samples = [];
+  for (const contents of ['name,n\nPrivateA,PrivateActual','name,n\nPrivateA,PrivateExpected']) {
+    const ticket = await uploadFile(library,new File([contents],'private.csv'),'csv');
+    samples.push({ticket,sheet:0,header:1});
+  }
+  const report = JSON.parse(await run('workspace.accept_example', {session,revision:preview.revision,confirmed:true,items:samples,order:'ordered'}));
+  assert.equal(report.state,'mismatch');
+  assert.deepEqual(report.first,[2,2]);
+  assert.doesNotMatch(JSON.stringify(report),/PrivateA|PrivateExpected|private.csv/);
+  const local = JSON.parse(await library('example_differences', {session, revision:preview.revision, ticket:report.detailTicket}));
+  assert.deepEqual(local.details, [{row:2,column:2,expected:'PrivateExpected',actual:'PrivateActual'}]);
+  console.log('PASS: host-only example check through preview task, private bridge and isolated CSV output');
   const { exampleSummary } = await load('packages/client/calabash-workspace/lib/types/client/example-analysis.js');
   const items = [];
   for (const sample of ['Customer,Amount\nPrivateA,127\nPrivateA,261\nPrivateB,151','Customer,Total\nPrivateA,388\nPrivateB,151']) {

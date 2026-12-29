@@ -16,12 +16,12 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 
-def create_tool_app(config):
+def create_tool_app(config, *, example_sdk=None):
     sys.dont_write_bytecode = True
     from service.tools.tool_sdk import ToolSDK
     root = Path(config['root'])
     source_root = Path(config.get('source_root', root))
-    sdk = ToolSDK(config['project'], config['name'], run_id=root.name, source_revision=config.get('revision', ''))
+    sdk = example_sdk or ToolSDK(config['project'], config['name'], run_id=root.name, source_revision=config.get('revision', ''))
     sdk.host_token = config.get('host_token', '')
     from service.tools.preview_diagnostics import PreviewDiagnostics
     sdk.diagnostics = PreviewDiagnostics(config['project'], config['name'], config.get('diagnostic_owner', 'published'), root.name, config.get('revision', ''))

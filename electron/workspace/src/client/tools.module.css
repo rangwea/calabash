@@ -171,3 +171,13 @@
 .examples footer { justify-content: flex-end; margin-top: 16px; }
 .examples button[aria-pressed=true], .examples footer button:last-child { background: #226959; color: white; border-color: transparent; }
 .examples button:disabled { opacity: .5; cursor: default; }
+.acceptance { padding: 10px 14px; border-bottom: 1px solid #dde4eb; background: #f5f9fd; overflow-wrap:anywhere; max-height: 35%; overflow:auto; font-size: 13px; line-height: 1.7; }
+.acceptance button { margin: 5px 6px 0 0; }
+.acceptance summary { cursor:pointer; color:#17589b; }
+.examples label.keepSample { display:flex; align-items:center; margin:10px 0; }
+.examples .keepSample input { width:auto; }
+.acceptance select { max-width:75%; font:inherit; color:inherit; background:transparent; }
+.acceptance table { width:100%; table-layout:fixed; border-spacing:3px; text-align:left; }
+.acceptance :is(th,td) { padding:3px 6px; vertical-align:top; overflow-wrap:anywhere; }
+.acceptance td { white-space:pre-wrap; background:#dcf5e6; color:#125634; }
+.acceptance td:last-child { background:#ffe6e4; color:#8c2522; }

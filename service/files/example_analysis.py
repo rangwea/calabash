@@ -32,7 +32,7 @@ def _csv(data):
     return csv.reader(io.StringIO(text, newline=''), delimiter=sep, strict=True), {'encoding': encoding, 'separator': sep}
 
 
-def _excel(data, sheet):
+def _excel(data, sheet, *, exact=False):
     from openpyxl import load_workbook
 
     merged_sheets = set()
@@ -72,7 +72,7 @@ def _excel(data, sheet):
 
         info = {'sheets': sheets, 'sheet': sheet, 'merged': ws._worksheet_path in merged_sheets}
         try:
-            records = _table(rows())
+            records = _table(rows(), exact=exact)
         except OverflowError:
             return [], {**info, 'oversize': True}
         info['formulas'] = sorted(i + 1 for i in formulas)
@@ -81,13 +81,13 @@ def _excel(data, sheet):
         book.close()
 
 
-def _table(rows):
+def _table(rows, *, exact=False):
     records = []
     width = 0
     for n, row in enumerate(rows, 1):
         if n > MAX_ROWS or len(row) > MAX_COLUMNS:
             raise OverflowError('Table too large')
-        values = [v.strip() if isinstance(v, str) else v for v in row]
+        values = list(row) if exact else [v.strip() if isinstance(v, str) else v for v in row]
         while values and values[-1] in ('', None):
             values.pop()
         width = max(width, len(values))

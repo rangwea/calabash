@@ -36,7 +36,7 @@ async def dispatch(method, params):
             if worker.active_calls or worker.alive and (await workers.status(worker)).get('running'):
                 return True
         return False
-    if workers.stopping and method in {'agent.call', 'tools.open', 'workspace.preview', 'workspace.publish'}:
+    if workers.stopping and method in {'agent.call', 'tools.open', 'workspace.preview', 'workspace.accept_example', 'workspace.publish'}:
         raise ValueError('Calabash is closing')
     if method == 'library.action' and set(params) == {'operation', 'arguments'} and isinstance(params['arguments'], dict):
         from service.tools.harness_library import dispatch as library_action
@@ -58,6 +58,9 @@ async def dispatch(method, params):
             return await workspace.preview_diagnostics(params['session'])
         if method == 'workspace.preview' and set(params) == {'session', 'refresh'} and type(params['refresh']) is bool:
             return await workspace.preview(params['session'], refresh=params['refresh'])
+        if method == 'workspace.accept_example' and set(params) == {'session', 'revision', 'items', 'order', 'confirmed'}:
+            from service.tools.example_acceptance import accept
+            return await accept(**params)
         if method == 'workspace.publish' and set(params) == {'session', 'expected', 'replace_revision', 'confirmed'}:
             return await workspace.publish(**params)
         if method == 'workspace.close' and set(params) == {'session'}:
@@ -130,7 +133,7 @@ async def _serve(reader, writer=None):
         if method == 'library.action' and params.get('operation') == 'conversation':
             session = params.get('arguments', {}).get('session')
             return ('session', session) if session else None
-        if method in {'agent.release', 'workspace.preview', 'workspace.publish'}:
+        if method in {'agent.release', 'workspace.preview', 'workspace.accept_example', 'workspace.publish'}:
             from service.tools import harness_workspace as workspace
             target = workspace.state(params.get('session'))
             return ('tool', target['project'], target['name']) if target else ('session', params.get('session'))

@@ -17,13 +17,13 @@ from service.tools.tool_jobs import ToolJobs
 
 
 class ToolSDK:
-    def __init__(self, project, name, *, run_id=None, source_revision=""):
+    def __init__(self, project, name, *, run_id=None, source_revision="", data_dir=None):
         from service.tools.tool_bundles import identity
         self.project, self.name = identity(project), identity(name)
         self.owner = f'tool:{project}/{name}'
         self.run_id = run_id or uuid4().hex
         self.source_revision = source_revision
-        self.data_dir = app_dir() / 'tools' / project / name
+        self.data_dir = data_dir or app_dir() / 'tools' / project / name
         self._database = ToolDatabase(self.data_dir)
         self.scheduled_tasks = {}
         self.jobs = None

@@ -12,7 +12,7 @@ class ContractError(ValueError):
         super().__init__(reason)
 
 
-def extract(files):
+def extract(files, *, example=None):
     models = {}
     functions = []
     for file, source in files.items():
@@ -129,6 +129,7 @@ def extract(files):
                 raise ContractError(file, decorator, 'API contract operation limit exceeded')
 
     declarations = {}
+    file_models = set()
     while used - declarations.keys():
         name = min(used - declarations.keys())
         file, model = models[name]
@@ -165,8 +166,13 @@ def extract(files):
             elif isinstance(field.value, ast.Constant) and field.value.value is Ellipsis:
                 optional = False
             fields.append(json.dumps(field.target.id) + ('?' if optional else '') + ': ' + annotation(field.annotation, file))
+        if not bases and fields == ['"file_id": string']:
+            file_models.add(name)
         declarations[name] = 'export interface ' + name + (' extends ' + ', '.join(bases) if bases else '') + ' {\n  ' + ';\n  '.join(fields) + '\n}'
-    return {'operations': operations, 'models': declarations}
+    result = {'operations': operations, 'models': declarations}
+    if example is not None:
+        result['example'] = example_operation(example, operations, file_models)
+    return result
 
 
 def client_source(contract):
@@ -188,10 +194,25 @@ def client_source(contract):
     return '\n'.join(lines + ['}'])
 
 
+def example_operation(declaration, operations, file_models):
+    if isinstance(declaration, dict) and set(declaration) == {'operation'}:
+        for op in operations:
+            if op['name'] != declaration['operation'] or op['params']:
+                continue
+            if op['method'] == 'GET' and op['query'] == {'file_id': {'type': 'string', 'optional': False}}:
+                return op
+            if op['method'] == 'POST' and not op['query'] and op['body'] and not op['body']['optional']:
+                if op['body']['type'] in file_models:
+                    return op
+    raise ContractError('tool.json', None, 'example.operation must name a typed GET with file_id: str or POST with only file_id: str in its body')
+
+
 def prepare(root, files):
     from service.actions.contracts import frontend_source
     (root / 'office-action-client.ts').write_text(frontend_source(), encoding='utf-8')
     # Generated files live outside source, exports and source revision hashes.
     typed = any('@calabash/api' in source for path, source in files.items() if path.startswith('frontend/'))
-    contract = extract(files) if typed else {'operations': [], 'models': {}}
+    manifest = json.loads(files['tool.json'])
+    example = (manifest['example'] or {}) if 'example' in manifest else None
+    contract = extract(files, example=example) if typed or example is not None else {'operations': [], 'models': {}}
     (root / 'calabash-api.ts').write_text(client_source(contract), encoding='utf-8')
